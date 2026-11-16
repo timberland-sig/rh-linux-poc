@@ -451,7 +451,7 @@ get_bridge_slaves() {
 }
 
 has_router() {
-	command -v incus && \
+	command -v incus &>/dev/null && \
 		[ "$(incus info router-vm 2>/dev/null | grep '^Status:' | cut -d' ' -f2)" = 'RUNNING' ]
 }
 
