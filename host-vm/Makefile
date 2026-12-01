@@ -384,6 +384,13 @@ nvmeof-utils/ovmf_vars_set: nvmeof-utils/ovmf_vars_set.c
 # Simply embed the anaconda kickstart file into the ISO
 boot.iso: .diso anaconda-ks.cfg ../vm-lib/common.sh
 	rm -f $@
+# A custom ISO (.raw_iso, written by the ISO selector) is used as-is: no
+# Kickstart injection, no repacking. Just point boot.iso at the original file.
+	if [ "$$(cat .raw_iso 2>/dev/null)" = "1" ]; then
+		echo "Custom ISO: using $(INPUT_ISO) unmodified"
+		ln -sfn "$(INPUT_ISO)" $@
+		exit 0
+	fi
 	cp anaconda-ks.cfg .anaconda-ks.cfg.tmp
 	@if [ "$$(cat .use_copr 2>/dev/null)" = "1" ] || [ -n "$(USE_COPR)" ]; then \
 		sed -i 's/^# \(repo --name="copr-nvme".*\)/\1/' .anaconda-ks.cfg.tmp; \
@@ -393,6 +400,10 @@ boot.iso: .diso anaconda-ks.cfg ../vm-lib/common.sh
 
 anaconda-ks.cfg: anaconda-ks.cfg.template ../defaults.sh $(wildcard ../.env)
 	@source ../defaults.sh
+# A custom ISO is booted unmodified, so no Kickstart is needed. Leave $@
+# uncreated, so that it is generated once a regular ISO is selected again.
+	@if [ "$$(cat .raw_iso 2>/dev/null)" = "1" ]; then \
+		echo "Custom ISO: skipping Kickstart generation"; exit 0; fi
 	read -p "Enter a root password for the host-vm: " -s PASSWORD; echo
 	sed -e "s|<ROOT_PASSWD>|$$(openssl passwd -1 -stdin <<< $$PASSWORD)|" \
 	    -e "s|<COPR_USER>|$$COPR_USER|" \
@@ -438,6 +449,7 @@ clean: clean-config
 	-rm -f .net*
 	-rm -f .ip
 	-rm -f .use_copr
+	-rm -f .raw_iso
 	-rm -f anaconda-ks.cfg
 	-rm -f .anaconda-ks.cfg.tmp
 	-rm -f efidisk

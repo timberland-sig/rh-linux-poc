@@ -28,6 +28,7 @@ cscope.*
 .durl
 .diso
 .use_copr
+.raw_iso
 .devel
 .display_mode
 .usr
