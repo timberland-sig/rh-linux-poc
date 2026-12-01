@@ -286,6 +286,8 @@ def main():
         f.write(iso_name + "\n")
     with open(os.path.join(state_dir, ".use_copr"), "w") as f:
         f.write("1\n" if copr else "")
+    with open(os.path.join(state_dir, ".raw_iso"), "w") as f:
+        f.write("1\n" if raw else "")
 
     print(f"ISO ready: ISO/{iso_name}")
 
