@@ -146,6 +146,9 @@ def _resolve_fedora(version=None):
     return _resolve_from_urls(_fedora_iso_urls(base, version))
 
 
+# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
+LOCAL = "local"
+
 CHOICES = [
     ("CentOS Stream 10",          lambda: _resolve_direct("MIRROR_CENTOS"), False),
     ("Fedora (latest)",            lambda: _resolve_fedora(),                False),
@@ -154,19 +157,20 @@ CHOICES = [
     ("Fedora 44 + Copr",          lambda: _resolve_fedora(44),              True),
     ("Fedora 43",                  lambda: _resolve_fedora(43),              False),
     ("Custom ISO download link",   None,                                     False),
+    ("Local ISO file",             LOCAL,                                    False),
 ]
 
 
-def _tui_select():
+def _tui_select(title, labels):
     term = Terminal()
     selected = 0
-    total_lines = 1 + len(CHOICES) + 1
+    total_lines = 1 + len(labels) + 1
 
     def draw(first):
         if not first:
             print(f"\r{term.move_up(total_lines - 1)}", end="")
-        print(f"  {term.cyan_bold}?{term.normal} {term.bold}Select an OS to use{term.normal}{term.clear_eol}")
-        for i, (label, _, _) in enumerate(CHOICES):
+        print(f"  {term.cyan_bold}?{term.normal} {term.bold}{title}{term.normal}{term.clear_eol}")
+        for i, label in enumerate(labels):
             if i == selected:
                 print(f"  {term.cyan_bold}> {label}{term.normal}{term.clear_eol}")
             else:
@@ -180,9 +184,9 @@ def _tui_select():
             while True:
                 key = term.inkey()
                 if key.code == term.KEY_UP or key == "k":
-                    selected = (selected - 1) % len(CHOICES)
+                    selected = (selected - 1) % len(labels)
                 elif key.code == term.KEY_DOWN or key == "j":
-                    selected = (selected + 1) % len(CHOICES)
+                    selected = (selected + 1) % len(labels)
                 elif key.code == term.KEY_ENTER or key in ("\r", "\n"):
                     print()
                     return selected
@@ -196,19 +200,42 @@ def _tui_select():
         print(term.normal_cursor, end="", flush=True)
 
 
+def _select_local_iso(iso_dir):
+    if os.path.isdir(iso_dir):
+        names = sorted(filter(lambda f: f.lower().endswith(".iso"), os.listdir(iso_dir)))
+    else:
+        names = []
+    if len(names) == 0:
+        print(f"No .iso files found in {iso_dir}", file=sys.stderr)
+        sys.exit(1)
+    index = _tui_select("Select a local ISO file", names)
+    if index is None:
+        return None
+    return names[index]
+
+
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     state_dir = os.getcwd()
     iso_dir = os.path.join(script_dir, "ISO")
 
-    selection = _tui_select()
+    selection = _tui_select("Select an OS to use", [label for label, _, _ in CHOICES])
     if selection is None:
         print("Cancelled.")
         sys.exit(0)
 
     label, resolver, copr = CHOICES[selection]
+    # Everything that is not resolved from a mirror is used as-is: no Kickstart
+    # injection, no modifications
+    raw = not callable(resolver)
 
-    if resolver is None:
+    url = None
+    if resolver is LOCAL:
+        iso_name = _select_local_iso(iso_dir)
+        if iso_name is None:
+            print("Cancelled.")
+            sys.exit(0)
+    elif resolver is None:
         prev_url = ""
         durl_path = os.path.join(state_dir, ".durl")
         if os.path.isfile(durl_path):
@@ -231,27 +258,30 @@ def main():
             sys.exit(1)
         print(f"Found: {url}")
 
-    iso_name = url.rstrip("/").split("/")[-1].split("?")[0]
-    if ".iso" in iso_name:
-        iso_name = iso_name[: iso_name.index(".iso") + 4]
+    if url is not None:
+        iso_name = url.rstrip("/").split("/")[-1].split("?")[0]
+        if ".iso" in iso_name:
+            iso_name = iso_name[: iso_name.index(".iso") + 4]
 
-    os.makedirs(iso_dir, exist_ok=True)
+        os.makedirs(iso_dir, exist_ok=True)
 
-    iso_path = os.path.join(iso_dir, iso_name)
-    if os.path.isfile(iso_path):
-        print(f"ISO {iso_name} already exists")
-    else:
-        print(f"Downloading {iso_name}...")
-        try:
-            _download(url, iso_path)
-        except (OSError, urllib.error.URLError) as e:
-            if os.path.isfile(iso_path):
-                os.remove(iso_path)
-            print(f"Download failed: {e}", file=sys.stderr)
-            sys.exit(1)
+        iso_path = os.path.join(iso_dir, iso_name)
+        if os.path.isfile(iso_path):
+            print(f"ISO {iso_name} already exists")
+        else:
+            print(f"Downloading {iso_name}...")
+            try:
+                _download(url, iso_path)
+            except (OSError, urllib.error.URLError) as e:
+                if os.path.isfile(iso_path):
+                    os.remove(iso_path)
+                print(f"Download failed: {e}", file=sys.stderr)
+                sys.exit(1)
 
-    with open(os.path.join(state_dir, ".durl"), "w") as f:
-        f.write(url + "\n")
+        # Only remembered for the "Custom ISO download link" prompt
+        with open(os.path.join(state_dir, ".durl"), "w") as f:
+            f.write(url + "\n")
+
     with open(os.path.join(state_dir, ".diso"), "w") as f:
         f.write(iso_name + "\n")
     with open(os.path.join(state_dir, ".use_copr"), "w") as f:
