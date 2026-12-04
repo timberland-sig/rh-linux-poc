@@ -18,6 +18,9 @@ from blessed import Terminal
 DVD_REQUIRE = ("dvd",)
 DVD_REJECT = ("boot", "netinst")
 
+# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
+LOCAL = "local"
+
 
 # Force IPv4 to avoid slow IPv6 fallback (Python lacks Happy Eyeballs)
 _orig_getaddrinfo = socket.getaddrinfo
@@ -172,9 +175,6 @@ def _resolve_ubuntu():
                            require=("live-server", "amd64"),
                            reject=("beta", "-rc-"))
 
-
-# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
-LOCAL = "local"
 
 # label, resolver, enable the Copr repo, use the ISO as-is. The last one turns
 # off Kickstart injection, needed for everything Anaconda does not install.
