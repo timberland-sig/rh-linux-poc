@@ -28,6 +28,7 @@ cscope.*
 .durl
 .diso
 .use_copr
+.raw_iso
 .devel
 .display_mode
 .usr
@@ -54,5 +55,6 @@ host-vm/efi.tgz
 host-vm/copy_efi.sh
 host-vm/eficonfig/config
 host-vm/efidisk
+host-vm/.anaconda-ks.cfg.tmp
 .env
 CLAUDE.md

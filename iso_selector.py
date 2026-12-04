@@ -8,9 +8,34 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from blessed import Terminal
+
+
+# Default matcher: a full installer image, not a network/boot-only one
+DVD_REQUIRE = ("dvd",)
+DVD_REJECT = ("boot", "netinst")
+
+# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
+LOCAL = "local"
+
+# label, resolver, enable the Copr repo, use the ISO as-is. The last one turns
+# off Kickstart injection, needed for everything Anaconda does not install.
+CHOICES = [
+    ("CentOS Stream 10",           lambda: _resolve_direct("MIRROR_CENTOS"), False, False),
+    ("Fedora (latest)",            lambda: _resolve_fedora(),                False, False),
+    ("Fedora (latest) + Copr",     lambda: _resolve_fedora(),                True,  False),
+    ("Fedora 44",                  lambda: _resolve_fedora(44),              False, False),
+    ("Fedora 44 + Copr",           lambda: _resolve_fedora(44),              True,  False),
+    ("Fedora 43",                  lambda: _resolve_fedora(43),              False, False),
+    ("openSUSE Leap 16.1",         _resolve_opensuse,                        False, True),
+    ("Ubuntu 26.10",               _resolve_ubuntu,                          False, True),
+    ("Custom ISO download link",   None,                                     False, True),
+    ("Local ISO file",             LOCAL,                                    False, True),
+]
+
 
 # Force IPv4 to avoid slow IPv6 fallback (Python lacks Happy Eyeballs)
 _orig_getaddrinfo = socket.getaddrinfo
@@ -74,45 +99,49 @@ def _fetch_links(url):
     return parser.links, effective_url
 
 
-def _find_dvd_iso(base_url):
+def _find_iso(base_url, require=DVD_REQUIRE, reject=DVD_REJECT):
+    """Pick the newest .iso of a directory listing whose name contains every
+    word of `require` and none of `reject` (matched case insensitively).
+    """
     links, effective_url = _fetch_links(base_url)
     candidates = []
     for link in links:
         if not link.endswith(".iso"):
             continue
         low = link.lower()
-        if "boot" in low or "netinst" in low:
+        if any(word in low for word in reject):
             continue
-        if "dvd" not in low:
+        if not all(word in low for word in require):
             continue
         candidates.append(link)
     if len(candidates) == 0:
         return None
     candidates.sort()
     best = candidates[-1]
-    if best.startswith("http"):
-        return best
-    return effective_url.rstrip("/") + "/" + best
+    # Handles "name.iso", "./name.iso", "/path/name.iso" and absolute URLs
+    if not effective_url.endswith("/"):
+        effective_url += "/"
+    return urllib.parse.urljoin(effective_url, best)
 
 
-def _resolve_from_urls(urls):
+def _resolve_from_urls(urls, require=DVD_REQUIRE, reject=DVD_REJECT):
     errors = []
     for url in urls:
         try:
-            result = _find_dvd_iso(url)
+            result = _find_iso(url, require, reject)
             if result:
                 return result
         except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
             errors.append(f"  {url}: {e}")
     detail = "\n".join(errors)
-    raise RuntimeError(f"No DVD ISO found. Tried:\n{detail}")
+    raise RuntimeError(f"No installer ISO found. Tried:\n{detail}")
 
 
-def _resolve_direct(env_var):
+def _resolve_direct(env_var, require=DVD_REQUIRE, reject=DVD_REJECT):
     urls = os.environ.get(env_var, "").split()
     if len(urls) == 0:
         raise RuntimeError(f"No mirror URLs configured (${env_var} is empty, check defaults.sh)")
-    return _resolve_from_urls(urls)
+    return _resolve_from_urls(urls, require, reject)
 
 
 def _fedora_iso_urls(base, version):
@@ -146,27 +175,32 @@ def _resolve_fedora(version=None):
     return _resolve_from_urls(_fedora_iso_urls(base, version))
 
 
-CHOICES = [
-    ("CentOS Stream 10",          lambda: _resolve_direct("MIRROR_CENTOS"), False),
-    ("Fedora (latest)",            lambda: _resolve_fedora(),                False),
-    ("Fedora (latest) + Copr",    lambda: _resolve_fedora(),                True),
-    ("Fedora 44",                  lambda: _resolve_fedora(44),              False),
-    ("Fedora 44 + Copr",          lambda: _resolve_fedora(44),              True),
-    ("Fedora 43",                  lambda: _resolve_fedora(43),              False),
-    ("Custom ISO download link",   None,                                     False),
-]
+def _resolve_opensuse():
+    # Leap 16 offers Leap-<ver>-{offline,online}-installer-<arch>.install.iso.
+    # Only the offline one carries the packages; the -BuildNN.N- names are
+    # snapshots of the very same image.
+    return _resolve_direct("MIRROR_OPENSUSE",
+                           require=("offline-installer", "x86_64"),
+                           reject=("build",))
 
 
-def _tui_select():
+def _resolve_ubuntu():
+    # The release directory also holds desktop and pre-release images
+    return _resolve_direct("MIRROR_UBUNTU",
+                           require=("live-server", "amd64"),
+                           reject=("beta", "-rc-"))
+
+
+def _tui_select(title, labels):
     term = Terminal()
     selected = 0
-    total_lines = 1 + len(CHOICES) + 1
+    total_lines = 1 + len(labels) + 1
 
     def draw(first):
         if not first:
             print(f"\r{term.move_up(total_lines - 1)}", end="")
-        print(f"  {term.cyan_bold}?{term.normal} {term.bold}Select an OS to use{term.normal}{term.clear_eol}")
-        for i, (label, _, _) in enumerate(CHOICES):
+        print(f"  {term.cyan_bold}?{term.normal} {term.bold}{title}{term.normal}{term.clear_eol}")
+        for i, label in enumerate(labels):
             if i == selected:
                 print(f"  {term.cyan_bold}> {label}{term.normal}{term.clear_eol}")
             else:
@@ -180,9 +214,9 @@ def _tui_select():
             while True:
                 key = term.inkey()
                 if key.code == term.KEY_UP or key == "k":
-                    selected = (selected - 1) % len(CHOICES)
+                    selected = (selected - 1) % len(labels)
                 elif key.code == term.KEY_DOWN or key == "j":
-                    selected = (selected + 1) % len(CHOICES)
+                    selected = (selected + 1) % len(labels)
                 elif key.code == term.KEY_ENTER or key in ("\r", "\n"):
                     print()
                     return selected
@@ -196,19 +230,39 @@ def _tui_select():
         print(term.normal_cursor, end="", flush=True)
 
 
+def _select_local_iso(iso_dir):
+    if os.path.isdir(iso_dir):
+        names = sorted(filter(lambda f: f.lower().endswith(".iso"), os.listdir(iso_dir)))
+    else:
+        names = []
+    if len(names) == 0:
+        print(f"No .iso files found in {iso_dir}", file=sys.stderr)
+        sys.exit(1)
+    index = _tui_select("Select a local ISO file", names)
+    if index is None:
+        return None
+    return names[index]
+
+
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     state_dir = os.getcwd()
     iso_dir = os.path.join(script_dir, "ISO")
 
-    selection = _tui_select()
+    selection = _tui_select("Select an OS to use", [label for label, _, _, _ in CHOICES])
     if selection is None:
         print("Cancelled.")
         sys.exit(0)
 
-    label, resolver, copr = CHOICES[selection]
+    label, resolver, copr, raw = CHOICES[selection]
 
-    if resolver is None:
+    url = None
+    if resolver is LOCAL:
+        iso_name = _select_local_iso(iso_dir)
+        if iso_name is None:
+            print("Cancelled.")
+            sys.exit(0)
+    elif resolver is None:
         prev_url = ""
         durl_path = os.path.join(state_dir, ".durl")
         if os.path.isfile(durl_path):
@@ -223,7 +277,7 @@ def main():
             print("No URL provided.")
             sys.exit(1)
     else:
-        print(f"Finding latest {label} DVD ISO...")
+        print(f"Finding {label} installer ISO...")
         try:
             url = resolver()
         except Exception as e:
@@ -231,31 +285,36 @@ def main():
             sys.exit(1)
         print(f"Found: {url}")
 
-    iso_name = url.rstrip("/").split("/")[-1].split("?")[0]
-    if ".iso" in iso_name:
-        iso_name = iso_name[: iso_name.index(".iso") + 4]
+    if url is not None:
+        iso_name = url.rstrip("/").split("/")[-1].split("?")[0]
+        if ".iso" in iso_name:
+            iso_name = iso_name[: iso_name.index(".iso") + 4]
 
-    os.makedirs(iso_dir, exist_ok=True)
+        os.makedirs(iso_dir, exist_ok=True)
 
-    iso_path = os.path.join(iso_dir, iso_name)
-    if os.path.isfile(iso_path):
-        print(f"ISO {iso_name} already exists")
-    else:
-        print(f"Downloading {iso_name}...")
-        try:
-            _download(url, iso_path)
-        except (OSError, urllib.error.URLError) as e:
-            if os.path.isfile(iso_path):
-                os.remove(iso_path)
-            print(f"Download failed: {e}", file=sys.stderr)
-            sys.exit(1)
+        iso_path = os.path.join(iso_dir, iso_name)
+        if os.path.isfile(iso_path):
+            print(f"ISO {iso_name} already exists")
+        else:
+            print(f"Downloading {iso_name}...")
+            try:
+                _download(url, iso_path)
+            except (OSError, urllib.error.URLError) as e:
+                if os.path.isfile(iso_path):
+                    os.remove(iso_path)
+                print(f"Download failed: {e}", file=sys.stderr)
+                sys.exit(1)
 
-    with open(os.path.join(state_dir, ".durl"), "w") as f:
-        f.write(url + "\n")
+        # Only remembered for the "Custom ISO download link" prompt
+        with open(os.path.join(state_dir, ".durl"), "w") as f:
+            f.write(url + "\n")
+
     with open(os.path.join(state_dir, ".diso"), "w") as f:
         f.write(iso_name + "\n")
     with open(os.path.join(state_dir, ".use_copr"), "w") as f:
         f.write("1\n" if copr else "")
+    with open(os.path.join(state_dir, ".raw_iso"), "w") as f:
+        f.write("1\n" if raw else "")
 
     print(f"ISO ready: ISO/{iso_name}")
 
