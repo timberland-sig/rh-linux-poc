@@ -10,7 +10,7 @@ DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 . $DIR/defaults.sh
 
 # Configuraiton
-MODES="quickstart|user|devel|devel_ssh|env|virt|edk2|edk2_zip|net|router"
+MODES="quickstart|user|devel|devel_ssh|env|virt|qemu|edk2|edk2_zip|net|router"
 MODE="user"
 
 set -e
@@ -27,6 +27,7 @@ display_help() {
         echo "  devel_ssh     : setup development environment with ssh"
         echo "  env           : initialize the .env environment"
         echo "  virt          : install qemu-kvm environment "
+        echo "  qemu          : clone upstream qemu and install"
         echo "  edk2_zip      : install lastest timberland-sig edk2 release"
         echo "  edk2          : git clone timberland-sig edk2 repo"
         echo "                : - build and install artifacts in the host-vm directory"
@@ -41,8 +42,10 @@ display_help() {
         echo ""
         echo " Examples: "
         echo "  Install qemu and configure hypervisor networks"
-        echo "       ./${0##*/} virt "
+        echo "       ./${0##*/} user "
+        echo "       ./${0##*/} qemu "
         echo "       ./${0##*/} net "
+        echo ""
         exit 1
 }
 
@@ -50,7 +53,7 @@ install_user() {
     echo " : Installing user environment"
 
     if [ ! -f .usr ]; then
-        sudo dnf install -y vim git wget ethtool net-tools zip unzip NetworkManager \
+        sudo dnf install -y vim git wget ethtool net-tools zip unzip nmcli sshpass NetworkManager \
             lorax-lmc-novirt pykickstart openssl make python3-pytest python3-jsonschema \
             python3 python3-blessed python3-paramiko python3-scp python3-dotenv xterm xorg-x11-xauth \
             tcpdump wireshark
@@ -67,7 +70,7 @@ install_devel_pkgs() {
     if [ ! -f .edk2pkgs ]; then
         sudo dnf install -y asciidoc audit-libs-devel binutils-devel elfutils-devel java-devel kabi-dw libcap-devel \
             libcap-ng-devel libmnl-devel llvm ncurses-devel newt-devel nss-tools numactl-devel pciutils-devel perl perl-generators \
-            pesign python3-devel python3-docutils xmlto rpm-build yum-utils sg3_utils dwarves libbabeltrace-devel libbpf-devel openssl-devel \
+            pesign python3-devel python3-docutils xmlto rpm-build sg3_utils dwarves libbabeltrace-devel libbpf-devel openssl-devel \
             wget bison acpica-tools binutils gcc gcc-c++ asciidoctor keyutils-libs-devel meson cmake dbus-devel libuuid libuuid-devel \
             json-c-devel json-c json-c-doc clang openssl kmod-devel python3-sphinx python3-sphinx_rtd_theme swig \
             systemd-devel mock lorax tar gpg pciutils copr-cli nvme-cli nasm
@@ -75,7 +78,6 @@ install_devel_pkgs() {
         touch .edk2pkgs
     fi
 }
-
 
 install_devel() {
     install_user
@@ -313,14 +315,69 @@ install_router() {
     sg incus-admin -c "setup_router \"$router_mode\""
 }
 
+install_bridge() {
+     echo "allow all" > /tmp/bridge.conf
+     if [ -f /usr/local/libexec/qemu-bridge-helper ]; then
+         echo "installing /usr/local/libexec/qemu-bridge-helper"
+         sudo chmod 4755 /usr/local/libexec/qemu-bridge-helper
+         sudo mkdir -p /usr/local/etc/qemu
+         sudo cp /tmp/bridge.conf /usr/local/etc/qemu/bridge.conf
+     elif [ -f /usr/libexec/qemu-bridge-helper ]; then
+         echo "installing /usr/libexec/qemu-bridge-helper"
+         sudo chmod 4755 /usr/libexec/qemu-bridge-helper
+         sudo cp /tmp/bridge.conf /etc/qemu/bridge.conf
+     else
+         echo "No qemu-bridge-helper found!"
+    fi
+}
+
 install_virt() {
     if ! command -v qemu-system-x86_64 ; then
         sudo dnf install -y qemu-kvm qemu-img
     fi
+    install_bridge
+}
 
-    echo "allow all" > /tmp/bridge.conf
-    sudo cp -fv /tmp/bridge.conf /etc/qemu/bridge.conf
-    sudo chmod 4755 /usr/libexec/qemu-bridge-helper
+install_qemu() {
+    sudo dnf remove -y qemu-kvm libvirt libvirt-python libguestfs-tools virt-install virt-viewer
+    sudo dnf remove -y qemu*
+    sudo dnf remove -y "*virt"* "*virsh*"
+    sudo dnf remove -y libvirt-libs
+    sudo dnf install -y --skip-unavailable libaio-devel libcap-ng-devel libiscsi-devel capstone-devel \
+         gtk3-devel libsdl2-devel vte291-devel ncurses-devel \
+         libseccomp-devel nettle-devel libattr-devel libjpeg-devel \
+         brlapi-devel libgcrypt-devel lzo-devel snappy-devel \
+         librdmacm-devel libibverbs-devel cyrus-sasl-devel libpng-devel \
+         libuuid-devel pulseaudio-libs-devel curl-devel libssh-devel \
+         systemtap-sdt-devel libusbx-devel libslirp-devel
+    sudo dnf install -y --skip-unavailable git glib2-devel libfdt-devel pixman-devel \
+        zlib-devel bzip2 ninja-build python3 python3-tomli python3-jsonschema
+
+    pushd $HOME
+    if [ ! -d qemu ]; then
+       git clone https://gitlab.com/qemu-project/qemu.git
+       pushd qemu
+       mkdir build
+       pushd build
+       set -x
+       ../configure --target-list=x86_64-softmmu --enable-slirp 2>&1 | tee -a configure_1.log
+       make -j4 2>&1 | tee -a make_1.log
+       ./qemu-system-x86_64 --version
+       sudo make install 2>&1 | tee -a install.log
+       set +x
+       echo ""
+       echo "Test qemu with:"
+       echo "$PWD/qemu-img create -f qcow2 test.qcow2 16G"
+       echo "$PWD/qemu-system-x86_64 -m 1024 -enable-kvm -drive if=virtio,file=test.qcow2,cache=none -cdrom $DIR/ISO/Fedora-Server-dvd-x86_64-42-1.1.iso"
+       echo ""
+       echo "Deinstall quemu with:"
+       echo "sudo make uninstall 2>&1 | tee -a uninstall.log"
+       popd
+       popd
+       popd
+    fi
+
+    install_bridge
 }
 
 clean_edk2() {
@@ -472,6 +529,9 @@ case "${MODE}" in
     ;;
     virt)
         install_virt
+    ;;
+    qemu)
+        install_qemu
     ;;
     net)
         install_network $NEWARGS

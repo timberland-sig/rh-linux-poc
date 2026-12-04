@@ -11,6 +11,7 @@ help:
 	@echo "  quickstart    : runs user, virt, net, edk2_zip"
 	@echo "  user          : setup basic user environment"
 	@echo "  virt          : install qemu-kvm environment"
+	@echo "  qemu          : clone upstream qemu and install"
 	@echo "  edk2_zip      : install latest timberland-sig edk2 release"
 	@echo "  edk2          : git clone timberland-sig edk2 repo"
 	@echo "                : - build and install artifacts in the host-vm directory"
@@ -58,6 +59,10 @@ env:
 .PHONY: virt
 virt:
 	./setup.sh virt
+
+.PHONY: qemu
+qemu:
+	./setup.sh qemu
 
 .PHONY: edk2_zip
 edk2_zip:
