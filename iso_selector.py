@@ -18,6 +18,24 @@ from blessed import Terminal
 DVD_REQUIRE = ("dvd",)
 DVD_REJECT = ("boot", "netinst")
 
+# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
+LOCAL = "local"
+
+# label, resolver, enable the Copr repo, use the ISO as-is. The last one turns
+# off Kickstart injection, needed for everything Anaconda does not install.
+CHOICES = [
+    ("CentOS Stream 10",           lambda: _resolve_direct("MIRROR_CENTOS"), False, False),
+    ("Fedora (latest)",            lambda: _resolve_fedora(),                False, False),
+    ("Fedora (latest) + Copr",     lambda: _resolve_fedora(),                True,  False),
+    ("Fedora 44",                  lambda: _resolve_fedora(44),              False, False),
+    ("Fedora 44 + Copr",           lambda: _resolve_fedora(44),              True,  False),
+    ("Fedora 43",                  lambda: _resolve_fedora(43),              False, False),
+    ("openSUSE Leap 16.1",         _resolve_opensuse,                        False, True),
+    ("Ubuntu 26.10",               _resolve_ubuntu,                          False, True),
+    ("Custom ISO download link",   None,                                     False, True),
+    ("Local ISO file",             LOCAL,                                    False, True),
+]
+
 
 # Force IPv4 to avoid slow IPv6 fallback (Python lacks Happy Eyeballs)
 _orig_getaddrinfo = socket.getaddrinfo
@@ -171,25 +189,6 @@ def _resolve_ubuntu():
     return _resolve_direct("MIRROR_UBUNTU",
                            require=("live-server", "amd64"),
                            reject=("beta", "-rc-"))
-
-
-# Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
-LOCAL = "local"
-
-# label, resolver, enable the Copr repo, use the ISO as-is. The last one turns
-# off Kickstart injection, needed for everything Anaconda does not install.
-CHOICES = [
-    ("CentOS Stream 10",           lambda: _resolve_direct("MIRROR_CENTOS"), False, False),
-    ("Fedora (latest)",            lambda: _resolve_fedora(),                False, False),
-    ("Fedora (latest) + Copr",     lambda: _resolve_fedora(),                True,  False),
-    ("Fedora 44",                  lambda: _resolve_fedora(44),              False, False),
-    ("Fedora 44 + Copr",           lambda: _resolve_fedora(44),              True,  False),
-    ("Fedora 43",                  lambda: _resolve_fedora(43),              False, False),
-    ("openSUSE Leap 16.1",         _resolve_opensuse,                        False, True),
-    ("Ubuntu 26.10",               _resolve_ubuntu,                          False, True),
-    ("Custom ISO download link",   None,                                     False, True),
-    ("Local ISO file",             LOCAL,                                    False, True),
-]
 
 
 def _tui_select(title, labels):
