@@ -8,9 +8,16 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from blessed import Terminal
+
+
+# Default matcher: a full installer image, not a network/boot-only one
+DVD_REQUIRE = ("dvd",)
+DVD_REJECT = ("boot", "netinst")
+
 
 # Force IPv4 to avoid slow IPv6 fallback (Python lacks Happy Eyeballs)
 _orig_getaddrinfo = socket.getaddrinfo
@@ -74,45 +81,49 @@ def _fetch_links(url):
     return parser.links, effective_url
 
 
-def _find_dvd_iso(base_url):
+def _find_iso(base_url, require=DVD_REQUIRE, reject=DVD_REJECT):
+    """Pick the newest .iso of a directory listing whose name contains every
+    word of `require` and none of `reject` (matched case insensitively).
+    """
     links, effective_url = _fetch_links(base_url)
     candidates = []
     for link in links:
         if not link.endswith(".iso"):
             continue
         low = link.lower()
-        if "boot" in low or "netinst" in low:
+        if any(word in low for word in reject):
             continue
-        if "dvd" not in low:
+        if not all(word in low for word in require):
             continue
         candidates.append(link)
     if len(candidates) == 0:
         return None
     candidates.sort()
     best = candidates[-1]
-    if best.startswith("http"):
-        return best
-    return effective_url.rstrip("/") + "/" + best
+    # Handles "name.iso", "./name.iso", "/path/name.iso" and absolute URLs
+    if not effective_url.endswith("/"):
+        effective_url += "/"
+    return urllib.parse.urljoin(effective_url, best)
 
 
-def _resolve_from_urls(urls):
+def _resolve_from_urls(urls, require=DVD_REQUIRE, reject=DVD_REJECT):
     errors = []
     for url in urls:
         try:
-            result = _find_dvd_iso(url)
+            result = _find_iso(url, require, reject)
             if result:
                 return result
         except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
             errors.append(f"  {url}: {e}")
     detail = "\n".join(errors)
-    raise RuntimeError(f"No DVD ISO found. Tried:\n{detail}")
+    raise RuntimeError(f"No installer ISO found. Tried:\n{detail}")
 
 
-def _resolve_direct(env_var):
+def _resolve_direct(env_var, require=DVD_REQUIRE, reject=DVD_REJECT):
     urls = os.environ.get(env_var, "").split()
     if len(urls) == 0:
         raise RuntimeError(f"No mirror URLs configured (${env_var} is empty, check defaults.sh)")
-    return _resolve_from_urls(urls)
+    return _resolve_from_urls(urls, require, reject)
 
 
 def _fedora_iso_urls(base, version):
@@ -146,18 +157,38 @@ def _resolve_fedora(version=None):
     return _resolve_from_urls(_fedora_iso_urls(base, version))
 
 
+def _resolve_opensuse():
+    # Leap 16 offers Leap-<ver>-{offline,online}-installer-<arch>.install.iso.
+    # Only the offline one carries the packages; the -BuildNN.N- names are
+    # snapshots of the very same image.
+    return _resolve_direct("MIRROR_OPENSUSE",
+                           require=("offline-installer", "x86_64"),
+                           reject=("build",))
+
+
+def _resolve_ubuntu():
+    # The release directory also holds desktop and pre-release images
+    return _resolve_direct("MIRROR_UBUNTU",
+                           require=("live-server", "amd64"),
+                           reject=("beta", "-rc-"))
+
+
 # Sentinel resolver: pick an already downloaded ISO from the local ISO/ directory
 LOCAL = "local"
 
+# label, resolver, enable the Copr repo, use the ISO as-is. The last one turns
+# off Kickstart injection, needed for everything Anaconda does not install.
 CHOICES = [
-    ("CentOS Stream 10",          lambda: _resolve_direct("MIRROR_CENTOS"), False),
-    ("Fedora (latest)",            lambda: _resolve_fedora(),                False),
-    ("Fedora (latest) + Copr",    lambda: _resolve_fedora(),                True),
-    ("Fedora 44",                  lambda: _resolve_fedora(44),              False),
-    ("Fedora 44 + Copr",          lambda: _resolve_fedora(44),              True),
-    ("Fedora 43",                  lambda: _resolve_fedora(43),              False),
-    ("Custom ISO download link",   None,                                     False),
-    ("Local ISO file",             LOCAL,                                    False),
+    ("CentOS Stream 10",           lambda: _resolve_direct("MIRROR_CENTOS"), False, False),
+    ("Fedora (latest)",            lambda: _resolve_fedora(),                False, False),
+    ("Fedora (latest) + Copr",     lambda: _resolve_fedora(),                True,  False),
+    ("Fedora 44",                  lambda: _resolve_fedora(44),              False, False),
+    ("Fedora 44 + Copr",           lambda: _resolve_fedora(44),              True,  False),
+    ("Fedora 43",                  lambda: _resolve_fedora(43),              False, False),
+    ("openSUSE Leap 16.1",         _resolve_opensuse,                        False, True),
+    ("Ubuntu 26.10",               _resolve_ubuntu,                          False, True),
+    ("Custom ISO download link",   None,                                     False, True),
+    ("Local ISO file",             LOCAL,                                    False, True),
 ]
 
 
@@ -219,15 +250,12 @@ def main():
     state_dir = os.getcwd()
     iso_dir = os.path.join(script_dir, "ISO")
 
-    selection = _tui_select("Select an OS to use", [label for label, _, _ in CHOICES])
+    selection = _tui_select("Select an OS to use", [label for label, _, _, _ in CHOICES])
     if selection is None:
         print("Cancelled.")
         sys.exit(0)
 
-    label, resolver, copr = CHOICES[selection]
-    # Everything that is not resolved from a mirror is used as-is: no Kickstart
-    # injection, no modifications
-    raw = not callable(resolver)
+    label, resolver, copr, raw = CHOICES[selection]
 
     url = None
     if resolver is LOCAL:
@@ -250,7 +278,7 @@ def main():
             print("No URL provided.")
             sys.exit(1)
     else:
-        print(f"Finding latest {label} DVD ISO...")
+        print(f"Finding {label} installer ISO...")
         try:
             url = resolver()
         except Exception as e:

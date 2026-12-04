@@ -132,12 +132,12 @@ xterm:
 .ONESHELL: iso
 iso:
 	@old=$$(cat .diso 2>/dev/null); old_mtime=$$(stat -c %Y .diso 2>/dev/null)
-	source ../defaults.sh && export MIRROR_CENTOS MIRROR_FEDORA && python3 ../iso_selector.py
+	source ../defaults.sh && export MIRROR_CENTOS MIRROR_FEDORA MIRROR_OPENSUSE MIRROR_UBUNTU && python3 ../iso_selector.py
 	new=$$(cat .diso 2>/dev/null)
 	if [ "$$old" = "$$new" ] && [ -n "$$old_mtime" ]; then touch -d @$$old_mtime .diso; fi
 
 .diso:
-	@source ../defaults.sh && export MIRROR_CENTOS MIRROR_FEDORA && python3 ../iso_selector.py
+	@source ../defaults.sh && export MIRROR_CENTOS MIRROR_FEDORA MIRROR_OPENSUSE MIRROR_UBUNTU && python3 ../iso_selector.py
 
 # This file must be re-built every time because it depends on environment variables
 .PHONY: .build/tcp.json
