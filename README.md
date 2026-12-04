@@ -466,8 +466,13 @@ To install the OS on the remote drive, run:
 make install-remote
 ```
 
-A menu with operating system choices shall appear. You may choose between CentOS Stream 10, Fedora 42, Fedora 43,
-the latest available Fedora version, or provide an HTTP(S) link to an ISO file of a distribution of your choice.
+A menu with operating system choices shall appear. You may choose between CentOS Stream 10, Fedora 43, Fedora 44,
+the latest available Fedora version, openSUSE Leap 16.1, Ubuntu 26.10, an ISO already downloaded into `ISO/`,
+or provide an HTTP(S) link to an ISO file of a distribution of your choice.
+
+The Kickstart file is only injected into the Red Hat family images. openSUSE, Ubuntu and ISOs of your own boot
+unmodified, so their installation has to be stepped through by hand. The download locations come from the
+`MIRROR_*` variables in `defaults.sh`, which you may override in `.env`.
 
 There are also `+ Copr` options. These options override the `nvme-cli` package in the resulting OS installation.
 Instead of the official RPM, a custom RPM built by us is used. Use this to test with `nvme-cli-3.0`

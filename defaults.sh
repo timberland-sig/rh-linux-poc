@@ -94,6 +94,8 @@ WORKAROUND_NBFT_STATIC_ROUTING_BUG="${WORKAROUND_NBFT_STATIC_ROUTING_BUG:-1}"
 
 MIRROR_CENTOS="${MIRROR_CENTOS:-https://mirror.stream.centos.org/10-stream/BaseOS/x86_64/iso/}"
 MIRROR_FEDORA="${MIRROR_FEDORA:-https://download.fedoraproject.org/pub/fedora/linux/}"
+MIRROR_OPENSUSE="${MIRROR_OPENSUSE:-https://download.opensuse.org/distribution/leap/16.1/offline/}"
+MIRROR_UBUNTU="${MIRROR_UBUNTU:-https://releases.ubuntu.com/26.10/}"
 
 EDK2_REPO_URL="${EDK2_REPO_URL:-https://github.com/timberland-sig/edk2.git}"
 #EDK2_REPO_BRANCH="${EDK2_REPO_BRANCH:-rel/timberland_1_0_1}"
