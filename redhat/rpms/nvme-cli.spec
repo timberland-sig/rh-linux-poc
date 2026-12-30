@@ -1,23 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-%global libname libnvme3
-
-%if (0%{?rhel} == 0)
-%global nvmediscoverddir %{_bindir}
-%else
-%global nvmediscoverddir %{_sbindir}
-%endif
-
 Name:           nvme-cli
-Version:        3.2
-Release:        1
+Version:        3.3
+Release:        2
 Summary:        NVMe management command line interface
 
 License:        GPL-2.0-only
 URL:            https://github.com/linux-nvme/nvme-cli
 Source0:        %{url}/archive/v%{version_no_tilde}/%{name}-%{version_no_tilde}.tar.gz
 
-BuildRequires:  gcc gcc-c++ cmake
+BuildRequires:  gcc gcc-c++
 BuildRequires:  swig
 BuildRequires:  python3-devel
 
@@ -26,76 +18,85 @@ BuildRequires:  json-c-devel >= 0.18
 BuildRequires:  openssl-devel
 BuildRequires:  dbus-devel
 BuildRequires:  keyutils-libs-devel
-BuildRequires:  kmod-libs kmod-devel
+BuildRequires:  kernel-headers
+BuildRequires:  kmod-devel
 BuildRequires:  perl-interpreter
-BuildRequires:  systemd-libs >= 253
-BuildRequires:  systemd-devel
-
-BuildRequires:  asciidoc
-BuildRequires:  xmlto
+BuildRequires:  systemd-devel >= 253
+BuildRequires:  libarchive-devel
 
 BuildRequires:  systemd-rpm-macros
 
 Requires:       util-linux
 Recommends:     nvme-discoverd
-
-%if (0%{?rhel} == 0)
-BuildRequires: kernel-headers >= 5.15
-%endif
+Recommends:     kmod-libs
+Recommends:     libarchive
 
 %description
-nvme-cli provides NVM-Express user space tooling for Linux.
-NOTICE: This is an expermental version of nvme-cli
-from the Timberland-sig repository.
+nvme-cli provides command line tools for managing NVM Express (NVMe)
+devices on Linux. It supports local drives and NVMe over Fabrics
+connections using TCP, RDMA, and Fibre Channel. Commands cover device
+discovery, configuration, namespace management, firmware updates, and
+health monitoring, with additional commands for vendor-specific features.
 
 %package -n nvme-discoverd
-Summary:        NVMe over Fabrics discovery daemon
+Summary:        NVMe over Fabrics discovery and connection management daemon
 License:        GPL-2.0-only
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+Requires:       systemd >= 253
+Requires:       systemd-udev
+%{?systemd_ordering}
 
 %description -n nvme-discoverd
-This system daemon replaces the udev rules from
-nvme-cli 2.0 for performance and versitality gains.
-It handles NVMe/FC kickstart discovery, connection management,
-coexistence with other NVMe-oF orchestrators and much more.
+nvme-discoverd discovers NVMe over Fabrics controllers and maintains their
+connections. It uses firmware boot information, host configuration, and
+discovery controller information, including Fibre Channel discovery.
+Connection attempts run through nvme-cli in systemd services.
 
-%package -n %libname
-Summary:        Linux-native nvme device management library
+The daemon is an experimental replacement for the legacy udev and systemd
+autoconnect mechanism. Installing this package enables nvme-discoverd.service
+by default, subject to local systemd preset policy.
+
+%package -n libnvme3
+Summary:        Library for NVMe device management
 License:        LGPL-2.1-or-later
 
-%description -n %libname
-Provides type definitions for NVMe specification structures,
-enumerations, and bit fields, helper functions to construct,
-dispatch, and decode commands and payloads, and utilities to connect,
-scan, and manage nvme devices on a Linux system.
-NOTICE: This is an expermental version of the libnvme library
-from the Timberland-sig repository.
+%description -n libnvme3
+libnvme3 provides a C API for discovering and managing NVMe devices on
+Linux. It supports device topology scanning, command submission, NVMe over
+Fabrics connections, the NVMe Management Interface, and self-encrypting
+drive management.
 
-%package -n %{libname}-devel
+This package contains the shared library and vendor connection defaults.
+
+%package -n libnvme3-devel
 Summary:        Development files for libnvme3
-Requires:       %{libname}%{?_isa} = %{version}-%{release}
+Requires:       libnvme3%{?_isa} = %{version}-%{release}
 License:        LGPL-2.1-or-later
 
-%description -n %{libname}-devel
-This package provides header files to include and libraries to link with
-for Linux-native nvme device maangement.
+%description -n libnvme3-devel
+This package contains the C header files, linker symlink, and pkg-config
+metadata needed to build applications using libnvme3.
 
-%package -n %{libname}-doc
-Summary:        Reference manual for %{libname}
+%package -n libnvme3-doc
+Summary:        API manual pages for libnvme3
 License:        LGPL-2.1-or-later
 BuildArch:      noarch
-BuildRequires:  python3-sphinx
-BuildRequires:  python3-sphinx_rtd_theme
 
-%description -n %{libname}-doc
-This package contains the reference manual for %{libname}.
+%description -n libnvme3-doc
+This package contains manual pages documenting the libnvme3 C API,
+including its functions, data structures, and enumerations.
 
-%package -n python3-%{libname}
-Summary:  Python3 bindings for libnvme3
-Requires: %{name}%{?_isa} = %{version}-%{release}
+%package -n python3-libnvme3
+Summary:        Python 3 bindings for libnvme3
+License:        LGPL-2.1-or-later
+Requires:       libnvme3%{?_isa} = %{version}-%{release}
 %{?python_provide:%python_provide python3-libnvme3}
 
 %description -n python3-libnvme3
-This package contains Python bindings for libnvme3.
+This package provides Python 3 bindings for libnvme3 through the
+libnvme3.nvme module. Applications can inspect the NVMe device topology,
+manage controllers and namespaces, and read NVMe over Fabrics connection
+configuration.
 
 %prep
 %autosetup -p1 -n %{name}-%{version_no_tilde}
@@ -109,34 +110,46 @@ This package contains Python bindings for libnvme3.
         -Dlibnvme=enabled \
         -Dfabrics=enabled \
         -Dnvme-discoverd=enabled \
+        -Dplugin-modules=enabled \
         -Dnvmf-autoconnect=disabled \
         -Dnvme-keysd=disabled \
         -Dkmip=disabled \
         -Dmdns=disabled \
-        -Dlibarchive=disabled \
         -Dmi=enabled \
         -Dtop=enabled \
         -Dpython=enabled \
         -Dpypi=false \
         -Djson-c=enabled \
         -Dlibkmod=enabled \
+        -Dlibdbus=enabled \
         -Dopenssl=enabled \
         -Dliburing=disabled \
+        -Dlibarchive=enabled \
         -Dhtmldir=%{_pkgdocdir}
 %meson_build
 
 %install
 %meson_install --skip-subprojects
-%ldconfig_scriptlets
 %{__install} -D -pm 644 README.md %{buildroot}%{_pkgdocdir}/README.md
 %{__install} -D -pm 644 SECURITY.md %{buildroot}%{_pkgdocdir}/SECURITY.md
-mkdir -p $RPM_BUILD_ROOT%{nmlibdir}/conf.d
-rm -f %{buildroot}/usr/lib/dracut/dracut.conf.d/70-nvmf-autoconnect.conf
+%{__install} -d -m 755 %{buildroot}%{_presetdir}
+echo 'enable nvme-discoverd.service' > %{buildroot}%{_presetdir}/80-nvme-discoverd.preset
+chmod 644 %{buildroot}%{_presetdir}/80-nvme-discoverd.preset
+
+%post -n nvme-discoverd
+%systemd_post nvme-discoverd.service
+
+%preun -n nvme-discoverd
+%systemd_preun nvme-discoverd.service
+
+%postun -n nvme-discoverd
+%systemd_postun_with_restart nvme-discoverd.service
 
 %files
 %license LICENSE LICENSES
 %doc %{_pkgdocdir}
 %{_sbindir}/nvme
+%{_libdir}/nvme-cli/
 %{_mandir}/man1/nvme*.gz
 %{_mandir}/man5/nvme*.gz
 %{_datadir}/bash-completion/completions/nvme
@@ -144,46 +157,68 @@ rm -f %{buildroot}/usr/lib/dracut/dracut.conf.d/70-nvmf-autoconnect.conf
 
 %dir %{_sysconfdir}/nvme
 %config(noreplace) %{_sysconfdir}/nvme/nvme-fabrics.conf.sample
-%ghost %{_sysconfdir}/etc/nvme/config.json
-%ghost %{_sysconfdir}/etc/nvme/discovery.conf
+%ghost %{_sysconfdir}/nvme/config.json
+%ghost %{_sysconfdir}/nvme/discovery.conf
 
 %{_udevrulesdir}/65-persistent-net-nbft.rules
 %{_udevrulesdir}/70-nvmf-keys.rules
-%{_udevrulesdir}/70-nvmf-registry.rules
-%{_udevrulesdir}/71-nvmf-netapp.rules
-%{_udevrulesdir}/71-nvmf-vastdata.rules
-%{_udevrulesdir}/71-nvmf-hpe.rules
+%{_udevrulesdir}/80-nvmf-storage_arrays.rules
 
 %files -n nvme-discoverd
-%{nvmediscoverddir}/nvme-discoverd
+%{_sbindir}/nvme-discoverd
 %{_mandir}/man8/nvme-discoverd.8.gz
 %{_unitdir}/nvme-discoverd.service
 %{_sysconfdir}/nvme/nvme-discoverd.conf.sample
+%{_presetdir}/80-nvme-discoverd.preset
 
-%files -n %{libname}
+%files -n libnvme3
 %license libnvme/COPYING
 %{_libdir}/libnvme3.so.1
 %{_libdir}/libnvme3.so.1.0.0
+%dir %{_prefix}/lib/nvme
+%{_prefix}/lib/nvme/vendor.d
 
-%files -n %{libname}-devel
+%files -n libnvme3-devel
 %{_libdir}/libnvme3.so
 %dir %{_includedir}/libnvme3
 %{_includedir}/libnvme3/libnvme.h
 %{_includedir}/libnvme3/libnvme-mi.h
+%dir %{_includedir}/libnvme3/nvme
 %{_includedir}/libnvme3/nvme/*.h
+%dir %{_includedir}/libnvme3/nvme/generated
 %{_includedir}/libnvme3/nvme/generated/*.h
 %{_includedir}/libnvme3/libnvme-sed.h
+%dir %{_includedir}/libnvme3/sed
 %{_includedir}/libnvme3/sed/*.h
 %{_libdir}/pkgconfig/libnvme3.pc
 
-%files -n %{libname}-doc
-%{_mandir}/man2/*.2*
+%files -n libnvme3-doc
+%license libnvme/COPYING
+%{_mandir}/man2/*-libnvme3.2*
 
-%files -n python3-%{libname}
+%files -n python3-libnvme3
+%license libnvme/COPYING
 %dir %{python3_sitearch}/libnvme3
 %{python3_sitearch}/libnvme3/*
 
 %changelog
+* Wed Dec 30 2026 Tomas Bzatek <tbzatek@redhat.com> - 3.3-2
+- Enable libarchive
+- Enable nvme-discoverd.service by default
+- Enable D-Bus support for NVMe-MI endpoint discovery
+- Fix runtime dependencies, daemon scriptlets and subpackage file ownership
+- Correct Python bindings license
+- Update package summaries and descriptions to match their contents
+
+* Fri Dec 04 2026 Vojtech Trefny <vtrefny@redhat.com> - 3.3-1
+- Update to 3.3
+- Enable plugin modules, installed in %%{_libdir}/nvme-cli
+- Ship libnvme vendor.d defaults in /usr/lib/nvme/vendor.d
+- Update the udev rules list: drop 70-nvmf-registry and 71-nvmf-*.rules,
+  add 80-nvmf-storage_arrays.rules
+- Make kmod-libs a weak dependency (libkmod is loaded at runtime now)
+- Fix doubled %%_sysconfdir prefix in ghost config file paths
+
 * Tue Nov 03 2026 Michal Rábek <mrabek@redhat.com> - 3.2-1
 - Update to 3.2
 
@@ -443,4 +478,3 @@ rm -f %{buildroot}/usr/lib/dracut/dracut.conf.d/70-nvmf-autoconnect.conf
 
 * Wed Jan 13 2016 luto@kernel.org - 0.2-1.20160112gitde3e0f1
 - Initial import.
-
